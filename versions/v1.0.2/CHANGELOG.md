@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to **NetMapper** are documented in this file.
+This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.2] - 2026-12-07
+
+### Improved
+- **Inline Authorized Scope Selector & Quick-Authorize UX**: Added clickable registered CIDR scope chips in the Network Discovery view and an inline **Register & Confirm Scope and Retry Real Scan** action when an unregistered target CIDR is entered, while keeping the backend Scope Gate strictly enforced.
+
+## [1.0.1] - 2026-12-07
+
+### Fixed & Improved
+- **Smart Port Auto-Selection (`scripts/start.ps1`, `scripts/start.sh`)**: Automatically detects occupied or Windows-restricted ports (`WinError 10013` / `10048` on port `8000`) and selects the next available port (defaulting to `8085`, with fallback to `8888`, `9000`, `8090`, `8001-8020`).
+- **CORS Origins**: Expanded default allowed origins to include `8085`, `8888`, `9000`, and `8000`.
+
+## [1.0.0] - 2026-12-07
+
+### Added
+- **Project Foundation**: Modular FastAPI + SQLAlchemy 15-table normalized schema (SQLite default, PostgreSQL optional), JWT authentication, RBAC (`admin`, `analyst`, `viewer`), and immutable audit logging.
+- **Network Discovery Engine**: Safe subprocess Nmap XML parser, Scapy L2 ARP discovery with graceful privilege fallback, local MAC OUI database, 5 discovery profiles (`basic`, `standard`, `service`, `detailed`, `custom`), concurrency/overlap protection, and scan cancellation.
+- **Asset Intelligence**: Evidence-based device classification across 10 categories with confidence scores, Unknown Device Registry with 6 investigation statuses, and manual governance editing.
+- **2D & 3D Live Animated Topology**: NetworkX graph computation distinguishing `observed`, `inferred`, and `unknown` relationships; Cytoscape.js 2D interactive views (5 modes + PNG/SVG export); Three.js 3D live animated topology with pulsing status halos and telemetry flow particles.
+- **Change Intelligence & Security Exposure**: Immutable scan snapshots, historical scan before/after diffing, and non-alarmist evidence-based exposure rule engine.
+- **Reporting Engine & Demo Mode**: PDF (ReportLab), Excel (OpenPyXL), CSV, and JSON exports across 8 templates, plus a clearly labeled Demo Mode seeder.

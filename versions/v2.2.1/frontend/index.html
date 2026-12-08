@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AegisMap — Network Discovery &amp; Topology Intelligence Platform</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="stylesheet" href="/assets/css/styles.css" />
+</head>
+<body class="flex min-h-screen text-slate-200">
+  <!-- Sidebar -->
+  <aside class="w-64 shrink-0 border-r border-slate-800/80 bg-[#090e1a] flex flex-col">
+    <div class="p-4 border-b border-slate-800/80 flex items-center gap-3">
+      <img src="/assets/images/logo.svg" alt="NetMapper Logo" class="w-9 h-9" />
+      <div>
+        <div class="font-bold tracking-wide text-slate-100 leading-tight">AegisMap</div>
+        <div class="text-[11px] text-sky-400/90 font-mono">WHITE-HAT EDITION v2.2.1</div>
+      </div>
+    </div>
+
+    <nav class="flex-1 p-3 space-y-1 overflow-y-auto">
+      <button class="nav-item active" data-view="overview"><i data-lucide="layout-dashboard" class="w-4 h-4"></i><span>Overview</span></button>
+      <button class="nav-item" data-view="discovery"><i data-lucide="radar" class="w-4 h-4"></i><span>Network Discovery</span></button>
+      <button class="nav-item" data-view="pingmatrix"><i data-lucide="activity" class="w-4 h-4"></i><span>Subnet Availability</span></button>
+      <button class="nav-item" data-view="devices"><i data-lucide="server" class="w-4 h-4"></i><span>Live Devices</span></button>
+      <button class="nav-item" data-view="topology"><i data-lucide="network" class="w-4 h-4"></i><span>Network Topology</span></button>
+      <button class="nav-item" data-view="unknown"><i data-lucide="shield-question" class="w-4 h-4"></i><span>Unknown Devices</span></button>
+      <button class="nav-item" data-view="services"><i data-lucide="plug-zap" class="w-4 h-4"></i><span>Port &amp; Service Analysis</span></button>
+      <button class="nav-item" data-view="changes"><i data-lucide="git-compare" class="w-4 h-4"></i><span>Change Intelligence</span></button>
+      <button class="nav-item" data-view="security"><i data-lucide="shield-alert" class="w-4 h-4"></i><span>Security Exposure</span></button>
+      <button class="nav-item" data-view="scans"><i data-lucide="history" class="w-4 h-4"></i><span>Scan History</span></button>
+      <button class="nav-item" data-view="reports"><i data-lucide="file-bar-chart" class="w-4 h-4"></i><span>Reports</span></button>
+      <button class="nav-item" data-view="settings"><i data-lucide="settings" class="w-4 h-4"></i><span>Settings</span></button>
+    </nav>
+
+    <div class="p-3 border-t border-slate-800/80 text-xs flex items-center justify-between">
+      <span id="user-badge" class="text-slate-400 truncate">Not signed in</span>
+      <button id="logout-btn" class="text-sky-400 hover:text-sky-300 font-medium">Sign out</button>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <!-- Top Bar -->
+    <header class="h-14 border-b border-slate-800/80 bg-[#090e1a]/90 backdrop-blur px-6 flex items-center justify-between">
+      <h1 id="page-title" class="text-base font-semibold text-slate-100">Overview</h1>
+      <div class="flex items-center gap-4">
+        <span class="px-2.5 py-1 rounded text-[11px] font-mono bg-sky-500/10 text-sky-300 border border-sky-500/25">
+          AUTHORIZED WHITE-HAT MODE
+        </span>
+        <span id="system-health-pill" class="px-3 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300">
+          Checking health...
+        </span>
+      </div>
+    </header>
+
+    <!-- Views Container -->
+    <main class="flex-1 p-6 overflow-y-auto space-y-6">
+      <!-- 1. Overview -->
+      <section id="view-overview" class="view-section active space-y-6">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Total Discovered Devices</div>
+            <div id="kpi-total-devices" class="text-2xl font-bold text-slate-100 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Active Devices</div>
+            <div id="kpi-active-devices" class="text-2xl font-bold text-emerald-400 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Unknown Devices</div>
+            <div id="kpi-unknown-devices" class="text-2xl font-bold text-amber-400 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Subnets Discovered</div>
+            <div id="kpi-subnets" class="text-2xl font-bold text-sky-400 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Open Ports</div>
+            <div id="kpi-open-ports" class="text-2xl font-bold text-cyan-400 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Detected Services</div>
+            <div id="kpi-services" class="text-2xl font-bold text-slate-100 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Recent Network Changes</div>
+            <div id="kpi-changes" class="text-2xl font-bold text-indigo-400 mt-1">0</div>
+          </div>
+          <div class="cyber-card p-4">
+            <div class="text-xs text-slate-400">Security Findings</div>
+            <div id="kpi-findings" class="text-2xl font-bold text-rose-400 mt-1">0</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div class="cyber-card p-5 lg:col-span-1">
+            <h3 class="text-sm font-semibold text-slate-200 mb-3">Device Distribution</h3>
+            <div class="h-64">
+              <canvas id="device-dist-chart"></canvas>
+            </div>
+          </div>
+          <div class="cyber-card p-5 lg:col-span-2 flex flex-col">
+            <div class="flex items-center justify-between mb-2">
+              <div>
+                <h3 class="text-sm font-semibold text-slate-200">Live 3D Traffic Topology Preview</h3>
+                <p id="kpi-last-scan" class="text-xs text-slate-400">No scans recorded yet</p>
+              </div>
+              <button id="open-full-topo-btn" class="text-xs px-3 py-1 rounded bg-sky-600/20 text-sky-300 border border-sky-500/30 hover:bg-sky-600/30">
+                Open Full 3D/2D Map
+              </button>
+            </div>
+            <div id="overview-3d-preview" class="w-full h-60 rounded-lg overflow-hidden border border-slate-800 bg-[#070b14]"></div>
+          </div>
+        </div>
+
+        <div class="cyber-card p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="text-sm font-semibold text-slate-200">Live Network Traffic Telemetry</h3>
+              <p class="text-xs text-slate-400">Real-time interface throughput &amp; active topology stream</p>
+            </div>
+            <div class="flex items-center gap-4 text-xs font-mono">
+              <span class="text-sky-400">RX: <strong id="traffic-rx-val">0.0</strong> KB/s</span>
+              <span class="text-emerald-400">TX: <strong id="traffic-tx-val">0.0</strong> KB/s</span>
+              <span class="text-cyan-300">Links: <strong id="traffic-links-val">0</strong></span>
+            </div>
+          </div>
+          <div class="h-44">
+            <canvas id="live-traffic-chart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Network Discovery -->
+      <section id="view-discovery" class="view-section space-y-6">
+        <div class="cyber-card p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-slate-200">Launch Authorized Discovery Scan</h3>
+            <div id="discovery-scopes-bar" class="flex flex-wrap items-center gap-2 text-xs"></div>
+          </div>
+          <form id="scan-launch-form" class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <input id="scan-name" type="text" required placeholder="Scan Name (e.g. Corp Audit)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200" />
+            <input id="scan-cidr" type="text" required placeholder="Target IPv4 CIDR (e.g. 192.168.1.0/24)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs font-mono text-slate-200" />
+            <select id="scan-profile" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200">
+              <option value="basic">Basic Discovery</option>
+              <option value="standard" selected>Standard Discovery</option>
+              <option value="service">Service Discovery</option>
+              <option value="detailed">Detailed Discovery</option>
+              <option value="full">Full Port &amp; Deep Inspection</option>
+              <option value="custom">Custom Discovery</option>
+            </select>
+            <input id="scan-ports" type="text" placeholder="Custom Ports (e.g. 22,80,443)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs font-mono text-slate-200" />
+            <label class="md:col-span-3 flex items-center gap-2 text-xs text-slate-300">
+              <input id="scan-confirm" type="checkbox" required class="accent-sky-400" />
+              <span>I confirm this target belongs to an explicitly authorized network scope.</span>
+            </label>
+            <div class="flex gap-2">
+              <button type="submit" class="flex-1 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded px-4 py-2 transition">
+                Start Scan
+              </button>
+              <button id="scan-cancel-btn" type="button" class="hidden bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-semibold rounded px-3 py-2 transition">
+                Cancel
+              </button>
+            </div>
+          </form>
+          <div id="scan-progress-panel" class="hidden space-y-2 pt-2 border-t border-slate-800">
+            <div class="flex justify-between text-xs">
+              <span id="scan-status-text" class="text-sky-300 font-medium">Running...</span>
+              <span id="scan-progress-pct" class="font-mono text-slate-300">0%</span>
+            </div>
+            <div id="scan-quick-authorize-box" class="hidden p-3 rounded bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span id="scan-quick-authorize-msg" class="text-amber-300"></span>
+              <button id="scan-quick-authorize-btn" type="button" class="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold transition"></button>
+            </div>
+            <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div id="scan-progress-bar" class="h-full bg-sky-500 transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <pre id="scan-logs-box" class="bg-[#060911] border border-slate-800 rounded p-3 text-[11px] font-mono text-slate-300 max-h-40 overflow-y-auto"></pre>
+            <div class="pt-2">
+              <div class="flex items-center justify-between mb-2">
+                <h4 class="text-xs font-semibold text-slate-200">Live Discovered Hosts</h4>
+                <button id="scan-open-topo-btn" type="button" class="text-xs px-2.5 py-1 rounded bg-sky-600/20 text-sky-300 border border-sky-500/30 hover:bg-sky-600/30">
+                  View in 3D Live Topology
+                </button>
+              </div>
+              <div class="overflow-x-auto border border-slate-800 rounded">
+                <table class="w-full text-left text-xs">
+                  <thead class="bg-slate-900/80 text-slate-400">
+                    <tr>
+                      <th class="py-1.5 px-3">IP Address</th>
+                      <th class="py-1.5 px-3">MAC Address</th>
+                      <th class="py-1.5 px-3">Vendor</th>
+                      <th class="py-1.5 px-3">Hostname</th>
+                      <th class="py-1.5 px-3">Classification</th>
+                      <th class="py-1.5 px-3">Open Ports</th>
+                      <th class="py-1.5 px-3">Security State</th>
+                    </tr>
+                  </thead>
+                  <tbody id="scan-live-hosts-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-3">Discovery Profiles Reference</h3>
+          <div id="discovery-profiles-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+        </div>
+      </section>
+
+      <!-- 2b. Subnet Availability & Ping Matrix -->
+      <section id="view-pingmatrix" class="view-section space-y-6">
+        <div class="cyber-card p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold text-slate-200">Subnet Availability &amp; ICMP Latency Matrix</h3>
+              <p class="text-xs text-slate-400">Ping every host in an authorized CIDR to identify live/pingable hosts (with ms RTT &amp; TTL) and dead assets.</p>
+            </div>
+            <div id="ping-scopes-bar" class="flex flex-wrap items-center gap-2 text-xs"></div>
+          </div>
+          <form id="ping-matrix-form" class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <input id="ping-cidr" type="text" required placeholder="Authorized CIDR (e.g. 192.168.11.0/24)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs font-mono text-slate-200" />
+            <input id="ping-timeout" type="number" min="150" max="3000" value="600" placeholder="Timeout (ms)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs font-mono text-slate-200" />
+            <label class="flex items-center gap-2 text-xs text-slate-300">
+              <input id="ping-confirm" type="checkbox" required class="accent-sky-400" />
+              <span>Confirm authorized scope</span>
+            </label>
+            <button id="ping-run-btn" type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded px-4 py-2 transition">
+              Run Live Ping Sweep
+            </button>
+          </form>
+          <div id="ping-status-msg" class="text-xs text-slate-400"></div>
+        </div>
+
+        <div id="ping-results-container" class="hidden space-y-6">
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div class="cyber-card p-4">
+              <div class="text-xs text-slate-400">Total Host IPs</div>
+              <div id="ping-kpi-total" class="text-2xl font-bold text-slate-100 mt-1">0</div>
+            </div>
+            <div class="cyber-card p-4">
+              <div class="text-xs text-slate-400">Alive / Pingable</div>
+              <div id="ping-kpi-alive" class="text-2xl font-bold text-emerald-400 mt-1">0</div>
+            </div>
+            <div class="cyber-card p-4">
+              <div class="text-xs text-slate-400">Dead / Unreachable</div>
+              <div id="ping-kpi-dead" class="text-2xl font-bold text-rose-400 mt-1">0</div>
+            </div>
+            <div class="cyber-card p-4">
+              <div class="text-xs text-slate-400">Avg Latency (ms)</div>
+              <div id="ping-kpi-avg" class="text-2xl font-bold text-sky-400 mt-1">-</div>
+            </div>
+          </div>
+
+          <div class="cyber-card p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h4 class="text-sm font-semibold text-slate-200">IP Availability Heatmap</h4>
+              <div class="flex gap-2 text-xs">
+                <button type="button" data-ping-filter="all" class="px-2.5 py-1 rounded bg-sky-600 text-white">All</button>
+                <button type="button" data-ping-filter="alive" class="px-2.5 py-1 rounded bg-slate-800 text-emerald-300">Alive Only</button>
+                <button type="button" data-ping-filter="dead" class="px-2.5 py-1 rounded bg-slate-800 text-rose-300">Dead Only</button>
+              </div>
+            </div>
+            <div id="ping-heatmap-grid" class="grid grid-cols-4 sm:grid-cols-8 md:grid-cols-12 lg:grid-cols-16 gap-1.5 text-[10px] font-mono"></div>
+          </div>
+
+          <div class="cyber-card p-5">
+            <h4 class="text-sm font-semibold text-slate-200 mb-3">Detailed Ping &amp; Reachability Table</h4>
+            <div class="overflow-x-auto max-h-96 overflow-y-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="text-slate-400 border-b border-slate-800 sticky top-0 bg-[#0b1220]">
+                  <tr>
+                    <th class="py-2 px-3">IP Address</th>
+                    <th class="py-2 px-3">Device Name</th>
+                    <th class="py-2 px-3">Status</th>
+                    <th class="py-2 px-3">Latency (ms)</th>
+                    <th class="py-2 px-3">TTL</th>
+                    <th class="py-2 px-3">OS Hint</th>
+                    <th class="py-2 px-3">MAC Address</th>
+                    <th class="py-2 px-3">Vendor</th>
+                  </tr>
+                </thead>
+                <tbody id="ping-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Live Devices -->
+      <section id="view-devices" class="view-section space-y-4">
+        <div class="cyber-card p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h3 class="text-sm font-semibold text-slate-200">Live Device Inventory</h3>
+            <input id="devices-search" type="text" placeholder="Search IP, hostname, vendor, category..." class="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-xs text-slate-200 w-72" />
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 px-3">IP Address</th>
+                  <th class="py-2 px-3">Hostname</th>
+                  <th class="py-2 px-3">Classification</th>
+                  <th class="py-2 px-3">Vendor</th>
+                  <th class="py-2 px-3">OS Estimate</th>
+                  <th class="py-2 px-3">Open Ports</th>
+                  <th class="py-2 px-3">Security State</th>
+                  <th class="py-2 px-3">Status</th>
+                </tr>
+              </thead>
+              <tbody id="devices-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Network Topology -->
+      <section id="view-topology" class="view-section space-y-4">
+        <div class="cyber-card p-4 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <button id="topo-mode-3d" class="px-3 py-1.5 rounded text-xs font-semibold bg-sky-600 text-white">3D Live Animated</button>
+            <button id="topo-mode-2d" class="px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300">2D Cytoscape</button>
+            <select id="topo-view-select" class="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="logical">Logical Network View</option>
+              <option value="physical">Physical / Observed View</option>
+              <option value="subnet">Subnet View</option>
+              <option value="classification">Device Classification View</option>
+              <option value="security">Security Exposure View</option>
+            </select>
+            <select id="topo-layout-select" class="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200">
+              <option value="cose">Force-Directed (COSE)</option>
+              <option value="breadthfirst">Hierarchical</option>
+              <option value="circle">Circular</option>
+              <option value="grid">Grid</option>
+            </select>
+            <input id="topo-search" type="text" placeholder="Filter node..." class="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200 w-40" />
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input id="topo-auto-orbit" type="checkbox" checked class="accent-sky-400" />
+              <span>Auto-Orbit</span>
+            </label>
+            <button id="topo-reset-btn" class="px-2.5 py-1.5 rounded text-xs bg-slate-800 hover:bg-slate-700 text-slate-200">Reset View</button>
+            <button id="topo-export-png" class="px-2.5 py-1.5 rounded text-xs bg-slate-800 hover:bg-slate-700 text-sky-300">Export PNG</button>
+            <button id="topo-export-svg" class="px-2.5 py-1.5 rounded text-xs bg-slate-800 hover:bg-slate-700 text-cyan-300">Export SVG</button>
+          </div>
+        </div>
+
+        <div class="cyber-card p-2 relative">
+          <div id="topology-3d-canvas" class="w-full h-[560px] rounded-lg overflow-hidden bg-[#070b14]"></div>
+          <div id="topology-2d-canvas" class="w-full h-[560px] rounded-lg overflow-hidden bg-[#070b14] hidden"></div>
+          <div class="px-3 py-2 flex flex-wrap gap-4 text-[11px] text-slate-400 border-t border-slate-800/80 mt-2">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-sky-400"></span>Observed Link (Traceroute/ARP)</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>Inferred Subnet/Gateway Link</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>Unknown Device / Unverified Link</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Firewall / Security Exposure</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Unknown Devices -->
+      <section id="view-unknown" class="view-section">
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-3">Unknown Device Registry</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 px-3">IP Address</th>
+                  <th class="py-2 px-3">MAC Address</th>
+                  <th class="py-2 px-3">Vendor</th>
+                  <th class="py-2 px-3">First Discovered</th>
+                  <th class="py-2 px-3">Investigation Status</th>
+                  <th class="py-2 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="unknown-devices-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Port & Service Analysis -->
+      <section id="view-services" class="view-section">
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-3">Port &amp; Service Analysis</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 px-3">Host IP</th>
+                  <th class="py-2 px-3">Hostname</th>
+                  <th class="py-2 px-3">Port / Proto</th>
+                  <th class="py-2 px-3">Service</th>
+                  <th class="py-2 px-3">Product &amp; Version</th>
+                </tr>
+              </thead>
+              <tbody id="services-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Change Intelligence -->
+      <section id="view-changes" class="view-section space-y-4">
+        <div class="cyber-card p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm font-semibold text-slate-200">Change Intelligence</h3>
+            <p class="text-xs text-slate-400">Before/after comparison across immutable scan snapshots.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="diff-base-scan" class="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200"></select>
+            <span class="text-xs text-slate-400">vs</span>
+            <select id="diff-comp-scan" class="bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-200"></select>
+            <button id="run-diff-btn" class="px-3 py-1.5 rounded text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white">Compare</button>
+          </div>
+        </div>
+        <div class="cyber-card p-5">
+          <div id="changes-list" class="space-y-2 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- 8. Security Exposure -->
+      <section id="view-security" class="view-section space-y-4">
+        <div class="cyber-card p-5 flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-semibold text-slate-200">Security Exposure Analysis</h3>
+            <p class="text-xs text-slate-400">Evidence-based exposure rules (non-alarmist, no unsupported CVE claims).</p>
+          </div>
+          <button id="run-security-btn" class="px-3 py-1.5 rounded text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white">Re-evaluate Rules</button>
+        </div>
+        <div id="security-findings-list" class="space-y-3"></div>
+      </section>
+
+      <!-- 9. Scan History -->
+      <section id="view-scans" class="view-section">
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-3">Scan History</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 px-3">ID</th>
+                  <th class="py-2 px-3">Name</th>
+                  <th class="py-2 px-3">Target CIDR</th>
+                  <th class="py-2 px-3">Profile</th>
+                  <th class="py-2 px-3">Status</th>
+                  <th class="py-2 px-3">Hosts</th>
+                  <th class="py-2 px-3">Open Ports</th>
+                  <th class="py-2 px-3">Completed</th>
+                </tr>
+              </thead>
+              <tbody id="scans-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10. Reports -->
+      <section id="view-reports" class="view-section space-y-4">
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-3">Generate Technical / Executive Report</h3>
+          <form id="report-generate-form" class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <select id="report-type" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200">
+              <option value="executive_summary">Executive Summary</option>
+              <option value="network_discovery">Network Discovery Report</option>
+              <option value="network_inventory">Network Inventory Report</option>
+              <option value="network_topology">Network Topology Report</option>
+              <option value="unknown_devices">Unknown Devices Report</option>
+              <option value="ports_services">Open Ports &amp; Services Report</option>
+              <option value="network_changes">Network Changes Report</option>
+              <option value="security_exposure">Security Exposure Report</option>
+            </select>
+            <select id="report-format" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200">
+              <option value="pdf">PDF (ReportLab)</option>
+              <option value="xlsx">Excel (OpenPyXL)</option>
+              <option value="csv">CSV</option>
+              <option value="json">JSON</option>
+            </select>
+            <input id="report-scope" type="text" value="All Authorized Subnets" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200" />
+            <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded px-4 py-2 transition">
+              Generate Report
+            </button>
+          </form>
+        </div>
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-3">Generated Reports</h3>
+          <div id="reports-list" class="space-y-2 text-xs"></div>
+        </div>
+      </section>
+
+      <!-- 11. Settings -->
+      <section id="view-settings" class="view-section space-y-6">
+        <div class="cyber-card p-5">
+          <h3 class="text-sm font-semibold text-slate-200 mb-1">Authorized Network Scopes (Scope Gate)</h3>
+          <p class="text-xs text-slate-400 mb-4">Only IPv4 CIDRs explicitly registered and confirmed here can be scanned.</p>
+
+          <form id="authorized-network-form" class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-5">
+            <input id="net-name" type="text" required placeholder="Scope Name (e.g. Corp LAN)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200" />
+            <input id="net-cidr" type="text" required placeholder="IPv4 CIDR (e.g. 192.168.1.0/24)" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs font-mono text-slate-200" />
+            <input id="net-owner" type="text" placeholder="Owner / Team" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200" />
+            <input id="net-desc" type="text" placeholder="Description" class="bg-slate-900 border border-slate-700 rounded px-3 py-2 text-xs text-slate-200" />
+            <label class="md:col-span-3 flex items-center gap-2 text-xs text-slate-300">
+              <input id="net-confirm" type="checkbox" required class="accent-sky-400" />
+              <span>I confirm explicit authorization to discover and monitor this IPv4 network scope.</span>
+            </label>
+            <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded px-4 py-2 transition">
+              Authorize Scope
+            </button>
+          </form>
+          <div id="auth-net-status" class="mb-3"></div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2 px-3">Name</th>
+                  <th class="py-2 px-3">CIDR</th>
+                  <th class="py-2 px-3">Owner</th>
+                  <th class="py-2 px-3">Confirmed By</th>
+                  <th class="py-2 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="authorized-networks-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="cyber-card p-5 border border-rose-500/30">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 class="text-sm font-semibold text-rose-300">Danger Zone — Reset Application Data</h3>
+              <p class="text-xs text-slate-400 mt-1">Permanently delete all scan history, discovered devices, ports, topology nodes, security findings, and reports.</p>
+            </div>
+            <button id="reset-app-btn" type="button" class="px-4 py-2 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
+              Reset App &amp; Delete All Scan History
+            </button>
+          </div>
+          <div id="reset-app-status" class="mt-2 text-xs"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Device Details Slide-Over Drawer -->
+  <div id="device-drawer" class="fixed inset-y-0 right-0 z-40 w-full max-w-md bg-[#0b1220] border-l border-slate-800 shadow-2xl transform translate-x-full transition-transform duration-200 flex flex-col">
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+      <div>
+        <h3 id="drawer-title" class="text-sm font-bold text-slate-100">Device Details</h3>
+        <p id="drawer-subtitle" class="text-xs font-mono text-sky-400"></p>
+      </div>
+      <button id="drawer-close" class="text-slate-400 hover:text-slate-200 text-sm">Close</button>
+    </div>
+    <div id="drawer-body" class="flex-1 p-4 overflow-y-auto space-y-4 text-xs"></div>
+  </div>
+
+  <!-- Login Modal -->
+  <div id="login-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm">
+    <div class="cyber-card w-full max-w-sm p-6 space-y-4">
+      <div class="flex items-center gap-3">
+        <img src="/assets/images/logo.svg" alt="NetMapper" class="w-8 h-8" />
+        <div>
+          <h2 class="text-base font-bold text-slate-100">AegisMap Sign In</h2>
+          <p class="text-xs text-slate-400">Authorized personnel only</p>
+        </div>
+      </div>
+      <form id="login-form" class="space-y-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Username</label>
+          <input id="login-username" type="text" required value="admin" class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-100" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Password</label>
+          <input id="login-password" type="password" required class="w-full bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm text-slate-100" />
+        </div>
+        <div id="login-error" class="text-xs text-rose-400 min-h-[1rem]"></div>
+        <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold rounded py-2 transition">
+          Authenticate
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script src="/assets/js/api.js"></script>
+  <script src="/assets/js/topology2d.js"></script>
+  <script src="/assets/js/topology3d.js"></script>
+  <script src="/assets/js/app.js"></script>
+</body>
+</html>

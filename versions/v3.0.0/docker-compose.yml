@@ -1,0 +1,14 @@
+services:
+  netmapper:
+    build: .
+    container_name: netmapper
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.example
+    volumes:
+      - ./data:/app/data
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    restart: unless-stopped

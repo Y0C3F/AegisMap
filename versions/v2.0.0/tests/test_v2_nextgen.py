@@ -1,0 +1,121 @@
+"""AegisMap v2.0.0 Next-Generation Asset Enrichment, Advisory & Telemetry tests."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.app.config import settings
+from backend.app.database.database import get_db
+from backend.app.database.migrations import init_db
+from backend.app.discovery.asset_enricher import enrich_host, parse_nbtstat_output
+from backend.app.discovery.nmap_engine import build_nmap_args
+from backend.app.intelligence.risk_analysis import correlate_version_advisories
+from backend.app.main import app
+
+
+def test_nbtstat_parsing_and_host_name_promotion():
+    sample = """
+       NetBIOS Remote Machine Name Table
+
+       Name               Type         Status
+    ---------------------------------------------
+    CORP-WS-04     <00>  UNIQUE      Registered
+    WORKGROUP      <00>  GROUP       Registered
+    """
+    assert parse_nbtstat_output(sample) == "CORP-WS-04"
+
+    host = {
+        "ip_address": "192.168.11.105",
+        "hostname": "192.168.11.105",
+        "netbios_name": "CORP-WS-04",
+        "ports": [],
+    }
+    enriched = enrich_host(host)
+    assert enriched["hostname"] == "CORP-WS-04"
+    assert enriched["enrichment"]["netbios_name"] == "CORP-WS-04"
+
+
+def test_full_profile_nmap_args():
+    args = build_nmap_args("192.168.11.0/24", "full", nmap_path="nmap")
+    assert "--top-ports" in args
+    assert "1000" in args
+    assert "--version-intensity" in args
+    assert "4" in args
+
+
+def test_version_aware_advisory_correlation():
+    # Confirmed vulnerable OpenSSH version triggers advisory
+    vuln_dev = SimpleNamespace(
+        ip_address="10.10.10.15",
+        services=[
+            SimpleNamespace(
+                product="OpenSSH",
+                version="9.6p1",
+                port=SimpleNamespace(port_number=22),
+            )
+        ],
+    )
+    advs = correlate_version_advisories(vuln_dev)
+    assert len(advs) == 1
+    assert advs[0]["rule_id"] == "ADV-OPENSSH-REGRESSHION"
+
+    # Unversioned service must NOT fabricate a CVE/advisory
+    no_ver_dev = SimpleNamespace(
+        ip_address="10.10.10.16",
+        services=[
+            SimpleNamespace(
+                product="OpenSSH",
+                version="",
+                port=SimpleNamespace(port_number=22),
+            )
+        ],
+    )
+    assert correlate_version_advisories(no_ver_dev) == []
+
+
+def test_traffic_telemetry_endpoint(tmp_path: Path):
+    db_file = tmp_path / "test_v2_telemetry.db"
+    test_engine = create_engine(
+        f"sqlite:///{db_file.as_posix()}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine, future=True)
+    init_db(engine_override=test_engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as client:
+        tok = client.post(
+            "/api/auth/login",
+            json={
+                "username": settings.DEFAULT_ADMIN_USERNAME,
+                "password": settings.DEFAULT_ADMIN_PASSWORD,
+            },
+        ).json()["access_token"]
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        resp = client.get("/api/telemetry/traffic?demo=true", headers=headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["mode"] == "demo"
+        assert data["rx_kbps"] > 0
+        assert data["tx_kbps"] > 0
+    app.dependency_overrides.clear()
+    test_engine.dispose()

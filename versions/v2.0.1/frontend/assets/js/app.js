@@ -1,0 +1,843 @@
+/**
+ * NetMapper SPA Controller (Dark Cyber Command Center)
+ */
+document.addEventListener("DOMContentLoaded", () => {
+  const navButtons = document.querySelectorAll(".nav-item[data-view]");
+  const views = document.querySelectorAll(".view-section");
+  const pageTitle = document.getElementById("page-title");
+  const loginModal = document.getElementById("login-modal");
+  const loginForm = document.getElementById("login-form");
+  const loginError = document.getElementById("login-error");
+  const logoutBtn = document.getElementById("logout-btn");
+  const userBadge = document.getElementById("user-badge");
+  const demoToggle = document.getElementById("demo-mode-toggle");
+  const demoBanner = document.getElementById("demo-banner");
+
+  let isDemoMode = false;
+  let deviceDistChart = null;
+  let trafficChart = null;
+  let topo3DMain = null;
+  let topo3DPreview = null;
+  let activeTopoEngine = "3d";
+  let activeScanId = null;
+  let scanPollTimer = null;
+  const trafficLabels = [];
+  const trafficRxSeries = [];
+  const trafficTxSeries = [];
+
+  const VIEW_TITLES = {
+    overview: "Overview",
+    discovery: "Network Discovery",
+    devices: "Live Devices",
+    topology: "Network Topology (3D Live & 2D)",
+    unknown: "Unknown Devices",
+    services: "Port & Service Analysis",
+    changes: "Change Intelligence",
+    security: "Security Exposure",
+    scans: "Scan History",
+    reports: "Reports",
+    settings: "Settings & Scope Authorization",
+  };
+
+  function switchView(viewId) {
+    navButtons.forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewId));
+    views.forEach((sec) => sec.classList.toggle("active", sec.id === `view-${viewId}`));
+    if (pageTitle) pageTitle.textContent = VIEW_TITLES[viewId] || "AegisMap";
+
+    if (viewId === "overview") loadOverview();
+    if (viewId === "discovery") loadDiscoveryProfiles();
+    if (viewId === "devices") loadDevices();
+    if (viewId === "topology") loadTopology();
+    if (viewId === "unknown") loadUnknownDevices();
+    if (viewId === "services") loadServicesSummary();
+    if (viewId === "changes") loadChangesView();
+    if (viewId === "security") loadSecurityFindings();
+    if (viewId === "scans") loadScans();
+    if (viewId === "reports") loadReports();
+    if (viewId === "settings") loadAuthorizedNetworks();
+  }
+
+  navButtons.forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
+
+  document.getElementById("open-full-topo-btn")?.addEventListener("click", () => switchView("topology"));
+  document.getElementById("scan-open-topo-btn")?.addEventListener("click", () => switchView("topology"));
+
+  function showLoginModal() {
+    loginModal.classList.remove("hidden");
+    loginModal.classList.add("flex");
+  }
+  function hideLoginModal() {
+    loginModal.classList.add("hidden");
+    loginModal.classList.remove("flex");
+    loginError.textContent = "";
+  }
+  window.addEventListener("netmapper:auth-required", showLoginModal);
+
+  async function refreshHealth() {
+    try {
+      const h = await NetMapperAPI.health();
+      const el = document.getElementById("system-health-pill");
+      if (el) {
+        const nmapText = h.nmap_available ? "Nmap Ready" : "Nmap Missing";
+        el.textContent = `${h.status.toUpperCase()} • ${nmapText} • v${h.version}`;
+        el.className = h.db_ok
+          ? "px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+          : "px-3 py-1 rounded-full text-xs font-medium bg-rose-500/15 text-rose-400 border border-rose-500/30";
+      }
+    } catch (err) {
+      console.error("Health check failed:", err);
+    }
+  }
+
+  async function loadOverview() {
+    if (!NetMapperAPI.getToken()) return;
+    try {
+      const data = await NetMapperAPI.overview(isDemoMode);
+      document.getElementById("kpi-total-devices").textContent = data.total_devices;
+      document.getElementById("kpi-active-devices").textContent = data.active_devices;
+      document.getElementById("kpi-unknown-devices").textContent = data.unknown_devices;
+      document.getElementById("kpi-subnets").textContent = data.subnets_discovered;
+      document.getElementById("kpi-open-ports").textContent = data.open_ports;
+      document.getElementById("kpi-services").textContent = data.detected_services;
+      document.getElementById("kpi-changes").textContent = data.recent_changes;
+      document.getElementById("kpi-findings").textContent = data.open_findings;
+
+      const lastScanEl = document.getElementById("kpi-last-scan");
+      if (lastScanEl) {
+        lastScanEl.textContent = data.last_scan
+          ? `Last Scan: ${data.last_scan.target_cidr} (${data.last_scan.status})`
+          : "No scans recorded yet";
+      }
+      renderDeviceDistributionChart(data.device_distribution || {});
+
+      const topo = await NetMapperAPI.getTopology(isDemoMode, "logical");
+      if (!topo3DPreview) {
+        topo3DPreview = NetMapperTopo3D.createInstance("overview-3d-preview", { preview: true, autoOrbit: true });
+      }
+      if (topo3DPreview) {
+        topo3DPreview.setData(topo, "logical");
+        topo3DPreview.resize();
+      }
+    } catch (err) {
+      console.error("Overview load error:", err);
+    }
+  }
+
+  function renderDeviceDistributionChart(dist) {
+    const canvas = document.getElementById("device-dist-chart");
+    if (!canvas || typeof Chart === "undefined") return;
+    const labels = Object.keys(dist);
+    const values = Object.values(dist);
+    if (deviceDistChart) deviceDistChart.destroy();
+    deviceDistChart = new Chart(canvas, {
+      type: "doughnut",
+      data: {
+        labels: labels.length ? labels : ["No Assets Discovered"],
+        datasets: [
+          {
+            data: values.length ? values : [1],
+            backgroundColor: values.length
+              ? ["#38bdf8", "#0ea5e9", "#22d3ee", "#6366f1", "#f59e0b", "#10b981", "#f43f5e", "#64748b"]
+              : ["#1e293b"],
+            borderWidth: 0,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: "bottom", labels: { color: "#94a3b8", boxWidth: 12, padding: 12 } } },
+        cutout: "68%",
+      },
+    });
+  }
+
+  async function pollTrafficTelemetry() {
+    if (!NetMapperAPI.getToken()) return;
+    try {
+      const t = await NetMapperAPI.trafficTelemetry(isDemoMode);
+      const rxEl = document.getElementById("traffic-rx-val");
+      const txEl = document.getElementById("traffic-tx-val");
+      const lkEl = document.getElementById("traffic-links-val");
+      if (rxEl) rxEl.textContent = Number(t.rx_kbps || 0).toFixed(1);
+      if (txEl) txEl.textContent = Number(t.tx_kbps || 0).toFixed(1);
+      if (lkEl) lkEl.textContent = t.active_links || 0;
+
+      const mult = 1.0 + Math.min(2.2, (Number(t.rx_kbps || 0) + Number(t.tx_kbps || 0)) / 1200);
+      if (topo3DMain) topo3DMain.setTrafficIntensity(mult);
+      if (topo3DPreview) topo3DPreview.setTrafficIntensity(mult);
+
+      const stamp = new Date().toLocaleTimeString([], { hour12: false, minute: "2-digit", second: "2-digit" });
+      trafficLabels.push(stamp);
+      trafficRxSeries.push(Number(t.rx_kbps || 0));
+      trafficTxSeries.push(Number(t.tx_kbps || 0));
+      if (trafficLabels.length > 24) {
+        trafficLabels.shift();
+        trafficRxSeries.shift();
+        trafficTxSeries.shift();
+      }
+
+      const canvas = document.getElementById("live-traffic-chart");
+      if (!canvas || typeof Chart === "undefined") return;
+      if (!trafficChart) {
+        trafficChart = new Chart(canvas, {
+          type: "line",
+          data: {
+            labels: trafficLabels,
+            datasets: [
+              {
+                label: "Inbound RX (KB/s)",
+                data: trafficRxSeries,
+                borderColor: "#38bdf8",
+                backgroundColor: "rgba(56, 189, 248, 0.14)",
+                fill: true,
+                tension: 0.35,
+                pointRadius: 1.5,
+              },
+              {
+                label: "Outbound TX (KB/s)",
+                data: trafficTxSeries,
+                borderColor: "#10b981",
+                backgroundColor: "rgba(16, 185, 129, 0.10)",
+                fill: true,
+                tension: 0.35,
+                pointRadius: 1.5,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            scales: {
+              x: { ticks: { color: "#64748b", maxTicksLimit: 8 }, grid: { color: "rgba(30,41,59,0.5)" } },
+              y: { beginAtZero: true, ticks: { color: "#94a3b8" }, grid: { color: "rgba(30,41,59,0.5)" } },
+            },
+            plugins: { legend: { labels: { color: "#94a3b8", boxWidth: 12 } } },
+          },
+        });
+      } else {
+        trafficChart.update();
+      }
+    } catch {
+      // ignore transient telemetry poll errors
+    }
+  }
+  setInterval(pollTrafficTelemetry, 2500);
+
+  // --- Discovery & Live Scan ---
+  async function loadDiscoveryScopesBar() {
+    const bar = document.getElementById("discovery-scopes-bar");
+    if (!bar || !NetMapperAPI.getToken()) return;
+    try {
+      const scopes = await NetMapperAPI.listAuthorizedNetworks();
+      if (!scopes.length) {
+        bar.innerHTML = `<span class="text-amber-400">No authorized scopes yet — enter a CIDR below and confirm authorization, or add one in Settings.</span>`;
+        return;
+      }
+      bar.innerHTML = `<span class="text-slate-400">Authorized Scopes:</span>` + scopes
+        .map(
+          (s) => `<button type="button" data-pick-cidr="${s.cidr}" class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 hover:bg-sky-500/25 font-mono">${s.cidr}</button>`
+        )
+        .join("");
+      bar.querySelectorAll("[data-pick-cidr]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("scan-cidr").value = btn.dataset.pickCidr;
+        });
+      });
+    } catch {
+      bar.innerHTML = "";
+    }
+  }
+
+  async function loadDiscoveryProfiles() {
+    loadDiscoveryScopesBar();
+    if (!NetMapperAPI.getToken()) return;
+    const container = document.getElementById("discovery-profiles-grid");
+    if (!container) return;
+    try {
+      const profiles = await NetMapperAPI.discoveryProfiles();
+      container.innerHTML = profiles
+        .map(
+          (p) => `
+          <div class="cyber-card p-4">
+            <div class="flex items-center justify-between mb-2">
+              <h4 class="font-semibold text-sky-300">${p.name}</h4>
+              <span class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">${p.performance_impact}</span>
+            </div>
+            <p class="text-xs text-slate-400 mb-3">${p.description}</p>
+            <div class="text-xs text-slate-300 space-y-1">
+              <div><span class="text-slate-500">Scope:</span> ${p.ports_scope}</div>
+              <div><span class="text-slate-500">Privileges:</span> ${p.required_privileges}</div>
+            </div>
+          </div>`
+        )
+        .join("");
+    } catch (err) {
+      container.innerHTML = `<p class="text-rose-400 text-sm">${err.message}</p>`;
+    }
+  }
+
+  async function refreshLiveScanHosts() {
+    const tbody = document.getElementById("scan-live-hosts-body");
+    if (!tbody || !NetMapperAPI.getToken()) return;
+    try {
+      const res = await NetMapperAPI.listDevices(false, false, "");
+      tbody.innerHTML = res.items.length
+        ? res.items
+            .map(
+              (d) => `
+          <tr class="border-t border-slate-800/70">
+            <td class="py-1.5 px-3 font-mono text-sky-400">${d.ip_address}</td>
+            <td class="py-1.5 px-3 font-mono text-slate-300">${d.mac_address || "-"}</td>
+            <td class="py-1.5 px-3 text-slate-300">${d.vendor || "Unknown"}</td>
+            <td class="py-1.5 px-3 text-slate-200">${d.hostname || "-"}</td>
+            <td class="py-1.5 px-3 text-slate-300">${d.classification}</td>
+            <td class="py-1.5 px-3 font-mono text-cyan-300">${d.open_ports.map((p) => p.port_number).join(", ") || "-"}</td>
+          </tr>`
+            )
+            .join("")
+        : `<tr><td colspan="6" class="py-3 text-center text-slate-500">Scanning for active hosts...</td></tr>`;
+    } catch {
+      // ignore transient poll errors
+    }
+  }
+
+  async function launchRealScan(payload) {
+    const panel = document.getElementById("scan-progress-panel");
+    const statusText = document.getElementById("scan-status-text");
+    const logsBox = document.getElementById("scan-logs-box");
+    const cancelBtn = document.getElementById("scan-cancel-btn");
+    const quickBox = document.getElementById("scan-quick-authorize-box");
+    panel.classList.remove("hidden");
+    quickBox.classList.add("hidden");
+    logsBox.textContent = "";
+    refreshLiveScanHosts();
+
+    try {
+      const res = await NetMapperAPI.startScan(payload);
+      activeScanId = res.scan_id;
+      cancelBtn.classList.remove("hidden");
+      statusText.textContent = `Scan #${activeScanId} started...`;
+      if (scanPollTimer) clearInterval(scanPollTimer);
+      scanPollTimer = setInterval(async () => {
+        if (!activeScanId) return;
+        const st = await NetMapperAPI.scanStatus(activeScanId);
+        document.getElementById("scan-progress-pct").textContent = `${st.progress}%`;
+        document.getElementById("scan-progress-bar").style.width = `${st.progress}%`;
+        statusText.textContent = `Scan #${st.id}: ${st.status.toUpperCase()} (${st.host_count} hosts, ${st.open_port_count} ports)`;
+        logsBox.textContent = (st.logs || []).join("\n");
+        refreshLiveScanHosts();
+        if (["completed", "failed", "cancelled", "interrupted"].includes(st.status)) {
+          clearInterval(scanPollTimer);
+          cancelBtn.classList.add("hidden");
+          if (st.status === "completed") {
+            isDemoMode = false;
+            if (demoToggle) demoToggle.checked = false;
+            demoBanner?.classList.add("hidden");
+            loadOverview();
+          }
+        }
+      }, 1200);
+    } catch (err) {
+      statusText.textContent = `Error: ${err.message}`;
+      if (err.message.includes("outside all registered Authorized Network scopes")) {
+        quickBox.classList.remove("hidden");
+        document.getElementById("scan-quick-authorize-msg").textContent =
+          `Scope '${payload.target_cidr}' is not yet registered in Authorized Networks.`;
+        const qBtn = document.getElementById("scan-quick-authorize-btn");
+        qBtn.textContent = `Register & Confirm Scope ${payload.target_cidr} and Retry Real Scan`;
+        qBtn.onclick = async () => {
+          await NetMapperAPI.addAuthorizedNetwork({
+            name: payload.name || `Authorized ${payload.target_cidr}`,
+            cidr: payload.target_cidr,
+            owner: "Operator",
+            description: "Authorized from Network Discovery launcher",
+            authorization_confirmed: true,
+          });
+          loadDiscoveryScopesBar();
+          await launchRealScan(payload);
+        };
+      }
+    }
+  }
+
+  document.getElementById("scan-launch-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await launchRealScan({
+      name: document.getElementById("scan-name").value,
+      target_cidr: document.getElementById("scan-cidr").value,
+      profile: document.getElementById("scan-profile").value,
+      authorization_confirmed: document.getElementById("scan-confirm").checked,
+      options: { ports: document.getElementById("scan-ports").value || null },
+    });
+  });
+
+  document.getElementById("scan-cancel-btn")?.addEventListener("click", async () => {
+    if (activeScanId) await NetMapperAPI.cancelScan(activeScanId);
+  });
+
+  // --- Devices & Drawer ---
+  async function loadDevices() {
+    if (!NetMapperAPI.getToken()) return;
+    const search = document.getElementById("devices-search")?.value || "";
+    const res = await NetMapperAPI.listDevices(isDemoMode, false, search);
+    const tbody = document.getElementById("devices-table-body");
+    tbody.innerHTML = res.items.length
+      ? res.items
+          .map(
+            (d) => `
+        <tr class="border-b border-slate-800/70 hover:bg-slate-800/40 cursor-pointer" data-device-id="${d.id}">
+          <td class="py-2.5 px-3 font-mono text-sky-400">${d.ip_address}</td>
+          <td class="py-2.5 px-3 text-slate-200">${d.hostname || "-"}</td>
+          <td class="py-2.5 px-3">${d.classification} <span class="text-slate-500">(${Math.round(d.classification_confidence * 100)}%)</span></td>
+          <td class="py-2.5 px-3 text-slate-400">${d.vendor || "-"}</td>
+          <td class="py-2.5 px-3 text-slate-400">${d.os_estimate || "-"}</td>
+          <td class="py-2.5 px-3 font-mono text-cyan-300">${d.open_ports.length}</td>
+          <td class="py-2.5 px-3">${d.is_unknown ? '<span class="text-amber-400">Unknown</span>' : '<span class="text-emerald-400">Verified</span>'}</td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="7" class="py-6 text-center text-slate-500">No devices discovered yet.</td></tr>`;
+
+    tbody.querySelectorAll("[data-device-id]").forEach((tr) => {
+      tr.addEventListener("click", () => openDeviceDrawer(tr.dataset.deviceId));
+    });
+  }
+  document.getElementById("devices-search")?.addEventListener("input", loadDevices);
+
+  async function openDeviceDrawer(deviceId) {
+    const drawer = document.getElementById("device-drawer");
+    const d = await NetMapperAPI.getDevice(deviceId);
+    document.getElementById("drawer-title").textContent = d.hostname || d.ip_address;
+    document.getElementById("drawer-subtitle").textContent = `${d.ip_address} • ${d.mac_address || "No MAC"}`;
+    const body = document.getElementById("drawer-body");
+    const enr = d.enrichment || {};
+    const secHtml = (d.security_findings || []).length
+      ? d.security_findings
+          .map(
+            (f) => `<div class="p-2 rounded bg-rose-500/10 border border-rose-500/30">
+              <div class="font-semibold text-rose-300">[${f.severity}] ${f.title}</div>
+              <div class="text-slate-300 mt-0.5">${f.evidence}</div>
+              <div class="text-slate-400 mt-0.5">${f.remediation}</div>
+            </div>`
+          )
+          .join("")
+      : '<div class="text-slate-500">No security exposure findings</div>';
+
+    body.innerHTML = `
+      <div class="space-y-1.5 bg-slate-900/70 p-3 rounded border border-slate-800">
+        <div><span class="text-slate-400">Device Name:</span> <strong class="text-slate-100">${d.hostname || d.ip_address}</strong></div>
+        <div><span class="text-slate-400">Vendor / OUI:</span> ${d.vendor || "Unknown"}</div>
+        <div><span class="text-slate-400">Type / Classification:</span> ${d.classification} (${Math.round(d.classification_confidence * 100)}%)</div>
+        <div><span class="text-slate-400">OS Estimate:</span> ${d.os_estimate || "Unknown"}</div>
+        <div><span class="text-slate-400">Subnet:</span> ${d.subnet || "-"}</div>
+        <div><span class="text-slate-400">Evidence:</span> ${(d.classification_evidence || []).join("; ")}</div>
+        ${enr.rtt_ms !== undefined ? `<div><span class="text-slate-400">TCP Latency:</span> ${enr.rtt_ms} ms</div>` : ""}
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-200 mb-1">Open Ports &amp; Service Banners</h4>
+        <div class="space-y-1">${
+          d.services.length
+            ? d.services.map((s) => `<div class="bg-slate-900 px-2.5 py-1.5 rounded font-mono">${s.port_number}/${s.protocol} — ${s.name} ${s.product || ""} ${s.version || ""}</div>`).join("")
+            : '<div class="text-slate-500">No open services recorded</div>'
+        }</div>
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-200 mb-1">Security Advisories &amp; Exposure</h4>
+        <div class="space-y-1.5">${secHtml}</div>
+      </div>
+      <form id="drawer-edit-form" class="space-y-2 border-t border-slate-800 pt-3">
+        <h4 class="font-semibold text-slate-200">Manual Classification &amp; Governance</h4>
+        <select id="edit-cls" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">
+          ${["Router","Switch","Firewall","Server","Workstation","Printer","Access Point","Virtual Machine","Network Appliance","Unknown Device"].map((c) => `<option value="${c}" ${d.classification===c?"selected":""}>${c}</option>`).join("")}
+        </select>
+        <select id="edit-inv" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">
+          ${["New","Under Investigation","Identified","Authorized","Unauthorized","False Positive"].map((s) => `<option value="${s}" ${d.investigation_status===s?"selected":""}>${s}</option>`).join("")}
+        </select>
+        <input id="edit-owner" type="text" value="${d.owner || ""}" placeholder="Asset Owner" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5" />
+        <textarea id="edit-comments" placeholder="Administrator comments" class="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5">${d.comments || ""}</textarea>
+        <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded py-1.5">Save Changes</button>
+      </form>
+      <div class="flex gap-2 pt-2">
+        <a href="/api/devices/${d.id}/export?format=json" target="_blank" class="flex-1 text-center py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300">Export JSON</a>
+        <a href="/api/devices/${d.id}/export?format=csv" target="_blank" class="flex-1 text-center py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300">Export CSV</a>
+      </div>`;
+
+    document.getElementById("drawer-edit-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await NetMapperAPI.updateDevice(d.id, {
+        classification: document.getElementById("edit-cls").value,
+        investigation_status: document.getElementById("edit-inv").value,
+        owner: document.getElementById("edit-owner").value,
+        comments: document.getElementById("edit-comments").value,
+      });
+      loadDevices();
+      loadUnknownDevices();
+      openDeviceDrawer(d.id);
+    });
+    drawer.classList.remove("translate-x-full");
+  }
+  document.getElementById("drawer-close")?.addEventListener("click", () => {
+    document.getElementById("device-drawer").classList.add("translate-x-full");
+  });
+
+  // --- 2D & 3D Topology ---
+  async function loadTopology() {
+    if (!NetMapperAPI.getToken()) return;
+    const mode = document.getElementById("topo-view-select")?.value || "logical";
+    const layout = document.getElementById("topo-layout-select")?.value || "cose";
+    const search = document.getElementById("topo-search")?.value || "";
+    const data = await NetMapperAPI.getTopology(isDemoMode, mode);
+
+    const el3d = document.getElementById("topology-3d-canvas");
+    const el2d = document.getElementById("topology-2d-canvas");
+
+    if (activeTopoEngine === "3d" && typeof THREE === "undefined") {
+      activeTopoEngine = "2d";
+    }
+
+    if (activeTopoEngine === "3d") {
+      el3d.classList.remove("hidden");
+      el2d.classList.add("hidden");
+      requestAnimationFrame(() => {
+        if (!topo3DMain) {
+          topo3DMain = NetMapperTopo3D.createInstance("topology-3d-canvas", {
+            autoOrbit: document.getElementById("topo-auto-orbit")?.checked,
+            onSelectDevice: openDeviceDrawer,
+          });
+        }
+        if (topo3DMain) {
+          topo3DMain.setData(data, mode);
+          topo3DMain.resize();
+        }
+      });
+    } else {
+      el3d.classList.add("hidden");
+      el2d.classList.remove("hidden");
+      NetMapperTopo2D.render("topology-2d-canvas", data, {
+        mode,
+        layout,
+        search,
+        onSelectDevice: openDeviceDrawer,
+      });
+    }
+  }
+
+  document.getElementById("topo-mode-3d")?.addEventListener("click", () => {
+    activeTopoEngine = "3d";
+    document.getElementById("topo-mode-3d").className = "px-3 py-1.5 rounded text-xs font-semibold bg-sky-600 text-white";
+    document.getElementById("topo-mode-2d").className = "px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300";
+    loadTopology();
+  });
+  document.getElementById("topo-mode-2d")?.addEventListener("click", () => {
+    activeTopoEngine = "2d";
+    document.getElementById("topo-mode-2d").className = "px-3 py-1.5 rounded text-xs font-semibold bg-sky-600 text-white";
+    document.getElementById("topo-mode-3d").className = "px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300";
+    loadTopology();
+  });
+  document.getElementById("topo-view-select")?.addEventListener("change", loadTopology);
+  document.getElementById("topo-layout-select")?.addEventListener("change", loadTopology);
+  document.getElementById("topo-search")?.addEventListener("input", loadTopology);
+  document.getElementById("topo-auto-orbit")?.addEventListener("change", (e) => {
+    if (topo3DMain) topo3DMain.setAutoOrbit(e.target.checked);
+  });
+  document.getElementById("topo-reset-btn")?.addEventListener("click", () => {
+    if (activeTopoEngine === "3d" && topo3DMain) topo3DMain.resetCamera();
+    else NetMapperTopo2D.fit();
+  });
+  document.getElementById("topo-export-png")?.addEventListener("click", () => {
+    if (activeTopoEngine !== "2d") {
+      activeTopoEngine = "2d";
+      loadTopology().then(() => {
+        const url = NetMapperTopo2D.exportPNG();
+        if (url) {
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "netmapper_topology.png";
+          a.click();
+        }
+      });
+    } else {
+      const url = NetMapperTopo2D.exportPNG();
+      if (url) {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "netmapper_topology.png";
+        a.click();
+      }
+    }
+  });
+  document.getElementById("topo-export-svg")?.addEventListener("click", () => {
+    window.open(`/api/topology/export/svg?demo=${isDemoMode}`, "_blank");
+  });
+
+  // --- Unknown Devices, Services, Changes, Security, Scans, Reports ---
+  async function loadUnknownDevices() {
+    if (!NetMapperAPI.getToken()) return;
+    const res = await NetMapperAPI.listDevices(isDemoMode, true);
+    const tbody = document.getElementById("unknown-devices-body");
+    tbody.innerHTML = res.items.length
+      ? res.items
+          .map(
+            (d) => `
+        <tr class="border-b border-slate-800/70">
+          <td class="py-2.5 px-3 font-mono text-amber-300">${d.ip_address}</td>
+          <td class="py-2.5 px-3 font-mono">${d.mac_address || "-"}</td>
+          <td class="py-2.5 px-3">${d.vendor || "Unknown"}</td>
+          <td class="py-2.5 px-3 text-slate-400">${(d.first_seen || "").slice(0, 19)}</td>
+          <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">${d.investigation_status}</span></td>
+          <td class="py-2.5 px-3 text-right"><button data-inspect="${d.id}" class="text-sky-400 hover:text-sky-300">Investigate</button></td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="6" class="py-6 text-center text-slate-500">No unknown devices flagged.</td></tr>`;
+    tbody.querySelectorAll("[data-inspect]").forEach((b) => b.addEventListener("click", () => openDeviceDrawer(b.dataset.inspect)));
+  }
+
+  async function loadServicesSummary() {
+    if (!NetMapperAPI.getToken()) return;
+    const res = await NetMapperAPI.portsServicesSummary(isDemoMode);
+    const tbody = document.getElementById("services-table-body");
+    tbody.innerHTML = res.items.length
+      ? res.items
+          .map(
+            (r) => `
+        <tr class="border-b border-slate-800/70">
+          <td class="py-2 px-3 font-mono text-sky-400">${r.ip_address}</td>
+          <td class="py-2 px-3">${r.hostname || "-"}</td>
+          <td class="py-2 px-3 font-mono text-cyan-300">${r.port_number}/${r.protocol}</td>
+          <td class="py-2 px-3">${r.service_name}</td>
+          <td class="py-2 px-3 text-slate-400">${r.product || ""} ${r.version || ""}</td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="py-6 text-center text-slate-500">No open services recorded.</td></tr>`;
+  }
+
+  async function loadChangesView() {
+    if (!NetMapperAPI.getToken()) return;
+    const [scans, changes] = await Promise.all([
+      NetMapperAPI.listScans(isDemoMode),
+      NetMapperAPI.listChanges(isDemoMode),
+    ]);
+    const baseSel = document.getElementById("diff-base-scan");
+    const compSel = document.getElementById("diff-comp-scan");
+    const opts = scans.map((s) => `<option value="${s.id}">#${s.id} ${s.name} (${s.target_cidr})</option>`).join("");
+    baseSel.innerHTML = opts;
+    compSel.innerHTML = opts;
+    if (scans.length >= 2) {
+      baseSel.value = scans[1].id;
+      compSel.value = scans[0].id;
+    }
+    renderChanges(changes);
+  }
+
+  function renderChanges(changes) {
+    const list = document.getElementById("changes-list");
+    list.innerHTML = changes.length
+      ? changes
+          .map(
+            (c) => `
+        <div class="p-3 rounded bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+          <div>
+            <span class="px-2 py-0.5 rounded text-[11px] bg-slate-800 text-sky-300 mr-2">${c.change_type}</span>
+            <span class="text-slate-200">${c.summary}</span>
+          </div>
+          <span class="text-[11px] text-slate-400">${c.severity}</span>
+        </div>`
+          )
+          .join("")
+      : `<div class="text-slate-500 text-center py-4">No changes detected yet.</div>`;
+  }
+
+  document.getElementById("run-diff-btn")?.addEventListener("click", async () => {
+    const b = Number(document.getElementById("diff-base-scan").value);
+    const c = Number(document.getElementById("diff-comp-scan").value);
+    if (!b || !c) return;
+    const res = await NetMapperAPI.compareScans(b, c);
+    renderChanges(res.changes || []);
+  });
+
+  async function loadSecurityFindings() {
+    if (!NetMapperAPI.getToken()) return;
+    const findings = await NetMapperAPI.listSecurityFindings(isDemoMode);
+    const container = document.getElementById("security-findings-list");
+    container.innerHTML = findings.length
+      ? findings
+          .map(
+            (f) => `
+        <div class="cyber-card p-4 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-sm text-slate-100">${f.title}</span>
+            <span class="px-2 py-0.5 rounded text-xs ${f.severity === "High" ? "bg-rose-500/20 text-rose-300" : "bg-amber-500/20 text-amber-300"}">${f.severity}</span>
+          </div>
+          <div class="text-xs text-sky-400 font-mono">Affected: ${f.ip_address || "-"} (${f.hostname || "no hostname"})</div>
+          <div class="text-xs text-slate-300">${f.evidence}</div>
+          <div class="text-xs text-slate-400">Remediation: ${f.remediation}</div>
+        </div>`
+          )
+          .join("")
+      : `<div class="cyber-card p-6 text-center text-xs text-slate-500">No security exposure findings recorded.</div>`;
+  }
+
+  document.getElementById("run-security-btn")?.addEventListener("click", async () => {
+    await NetMapperAPI.runSecurityAnalyze(isDemoMode);
+    loadSecurityFindings();
+  });
+
+  async function loadScans() {
+    if (!NetMapperAPI.getToken()) return;
+    const scans = await NetMapperAPI.listScans(isDemoMode);
+    const tbody = document.getElementById("scans-table-body");
+    tbody.innerHTML = scans.length
+      ? scans
+          .map(
+            (s) => `
+        <tr class="border-b border-slate-800/70">
+          <td class="py-2 px-3 font-mono">#${s.id}</td>
+          <td class="py-2 px-3">${s.name}</td>
+          <td class="py-2 px-3 font-mono text-sky-400">${s.target_cidr}</td>
+          <td class="py-2 px-3">${s.profile}</td>
+          <td class="py-2 px-3">${s.status}</td>
+          <td class="py-2 px-3">${s.host_count}</td>
+          <td class="py-2 px-3">${s.open_port_count}</td>
+          <td class="py-2 px-3 text-slate-400">${(s.completed_at || "-").slice(0, 19)}</td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="8" class="py-6 text-center text-slate-500">No scans recorded yet.</td></tr>`;
+  }
+
+  async function loadReports() {
+    if (!NetMapperAPI.getToken()) return;
+    const rows = await NetMapperAPI.listReports();
+    const list = document.getElementById("reports-list");
+    list.innerHTML = rows.length
+      ? rows
+          .map(
+            (r) => `
+        <div class="p-3 rounded bg-slate-900/70 border border-slate-800 flex items-center justify-between">
+          <div>
+            <span class="font-semibold text-slate-200">${r.title}</span>
+            <span class="ml-2 px-2 py-0.5 rounded bg-slate-800 text-sky-300 uppercase">${r.format}</span>
+            <span class="ml-2 text-slate-400">${r.scope || ""}</span>
+          </div>
+          <a href="/api/reports/${r.id}/download" target="_blank" class="text-sky-400 hover:text-sky-300 font-medium">Download</a>
+        </div>`
+          )
+          .join("")
+      : `<div class="text-slate-500 text-center py-4">No reports generated yet.</div>`;
+  }
+
+  document.getElementById("report-generate-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await NetMapperAPI.generateReport({
+      report_type: document.getElementById("report-type").value,
+      format: document.getElementById("report-format").value,
+      scope: document.getElementById("report-scope").value,
+      demo: isDemoMode,
+    });
+    loadReports();
+  });
+
+  // --- Authorized Networks ---
+  async function loadAuthorizedNetworks() {
+    if (!NetMapperAPI.getToken()) return;
+    const tbody = document.getElementById("authorized-networks-body");
+    if (!tbody) return;
+    const list = await NetMapperAPI.listAuthorizedNetworks();
+    tbody.innerHTML = list.length
+      ? list
+          .map(
+            (net) => `
+        <tr class="border-b border-slate-800/70">
+          <td class="py-2.5 px-3 font-medium text-slate-200">${net.name}</td>
+          <td class="py-2.5 px-3 font-mono text-sky-400">${net.cidr}</td>
+          <td class="py-2.5 px-3 text-slate-400">${net.owner || "-"}</td>
+          <td class="py-2.5 px-3 text-emerald-400 text-xs">${net.confirmed_by || "confirmed"}</td>
+          <td class="py-2.5 px-3 text-right"><button data-del-net="${net.id}" class="text-xs text-rose-400 hover:text-rose-300">Remove</button></td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="py-4 text-center text-slate-500">No authorized CIDR scopes registered yet.</td></tr>`;
+
+    tbody.querySelectorAll("[data-del-net]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await NetMapperAPI.deleteAuthorizedNetwork(btn.dataset.delNet);
+        loadAuthorizedNetworks();
+      });
+    });
+  }
+
+  document.getElementById("authorized-network-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const statusEl = document.getElementById("auth-net-status");
+    try {
+      await NetMapperAPI.addAuthorizedNetwork({
+        name: document.getElementById("net-name").value,
+        cidr: document.getElementById("net-cidr").value,
+        owner: document.getElementById("net-owner").value || null,
+        description: document.getElementById("net-desc").value || null,
+        authorization_confirmed: document.getElementById("net-confirm").checked,
+      });
+      e.target.reset();
+      statusEl.className = "text-xs text-emerald-400";
+      statusEl.textContent = "Authorized network scope saved and audit-logged.";
+      loadAuthorizedNetworks();
+    } catch (err) {
+      statusEl.className = "text-xs text-rose-400";
+      statusEl.textContent = err.message;
+    }
+  });
+
+  // --- Demo Mode ---
+  document.getElementById("seed-demo-btn")?.addEventListener("click", async () => {
+    await NetMapperAPI.seedDemo();
+    demoToggle.checked = true;
+    isDemoMode = true;
+    demoBanner.classList.remove("hidden");
+    loadOverview();
+  });
+
+  demoToggle?.addEventListener("change", () => {
+    isDemoMode = demoToggle.checked;
+    demoBanner.classList.toggle("hidden", !isDemoMode);
+    loadOverview();
+  });
+
+  // --- Auth ---
+  loginForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    loginError.textContent = "";
+    try {
+      const res = await NetMapperAPI.login(
+        document.getElementById("login-username").value,
+        document.getElementById("login-password").value
+      );
+      NetMapperAPI.setSession(res.access_token, res.user);
+      userBadge.textContent = `${res.user.username} (${res.user.role})`;
+      hideLoginModal();
+      loadOverview();
+    } catch (err) {
+      loginError.textContent = err.message;
+    }
+  });
+
+  logoutBtn?.addEventListener("click", () => {
+    NetMapperAPI.clearSession();
+    userBadge.textContent = "Signed out";
+    showLoginModal();
+  });
+
+  refreshHealth();
+  const storedUser = NetMapperAPI.getStoredUser();
+  if (NetMapperAPI.getToken() && storedUser) {
+    userBadge.textContent = `${storedUser.username} (${storedUser.role})`;
+    loadOverview();
+  } else {
+    showLoginModal();
+  }
+
+  if (typeof lucide !== "undefined") lucide.createIcons();
+});

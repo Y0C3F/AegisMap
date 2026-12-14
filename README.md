@@ -22,6 +22,22 @@ It combines **Nmap**, **Scapy**, **Angry IP–style multi-method probing**, **Ne
 
 ---
 
+## Project Context & Why It Exists
+
+Asset visibility and shadow-IT detection require more than a one-off port scan. **AegisMap** was engineered for white-hat network architects and defenders who need **evidence-based device classification** (strictly separating *Observed* vs. *Inferred* links), **change-diff drift tracking** across immutable scan snapshots, **unknown-device governance**, and integrated **IPinfo / URLhaus / DNSBL OSINT reputation** in one unified platform.
+
+---
+
+## Screenshots
+
+### 1. Command Center Overview — Asset Inventory & Live Telemetry
+![AegisMap Overview Command Center](docs/screenshots/aegismap-overview.png)
+
+### 2. 3D Live Animated Network Topology (`Three.js WebGL`)
+![AegisMap 3D Live Topology](docs/screenshots/aegismap-topology3d.png)
+
+---
+
 ## What's Inside
 
 ### 1. Two-Stage Fast Real Discovery (`backend/app/discovery/`)
